@@ -9,8 +9,13 @@ import {
 import Image from "next/image";
 import { MoveHorizontal } from "lucide-react";
 
-const DAY_IMAGE = "/images/day-view.png";
-const NIGHT_IMAGE = "/images/night-view.png";
+/* Bump BANNER_VERSION whenever these files are replaced under the same
+   name: Next.js caches optimized images by URL for 4 hours (disk + browser),
+   so a new version query forces fresh images. Must match the
+   `images.localPatterns` entry in next.config.ts. */
+const BANNER_VERSION = "20261014";
+const DAY_IMAGE = `/images/day-viewbanner.png?v=${BANNER_VERSION}`;
+const NIGHT_IMAGE = `/images/night-viewbanner.png?v=${BANNER_VERSION}`;
 
 const clamp = (value: number) => Math.max(4, Math.min(96, value));
 

@@ -3,8 +3,9 @@
 "use client";
 
 import { useLayoutEffect, useRef } from "react";
+import type { CSSProperties } from "react";
 import { gsap } from "gsap";
-import { useStepScroller } from "@/hooks/useStepScroller";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 
 type UnipoleType = {
   number: string;
@@ -24,6 +25,8 @@ type UnipoleType = {
   image: string;
   imageAlt: string;
   imagePosition: string;
+  /** Optional crop for the taller mobile (≤480px) image area. */
+  mobileImagePosition?: string;
 };
 
 const DECK_PERSPECTIVE_PX = 850;
@@ -59,6 +62,7 @@ const unipoleTypes: UnipoleType[] = [
       "Large roadside outdoor advertising billboard mounted on a tall structure",
 
     imagePosition: "50% 64%",
+    mobileImagePosition: "38% 82%",
   },
 
   {
@@ -152,6 +156,7 @@ const unipoleTypes: UnipoleType[] = [
       "Commercial building exterior featuring illuminated brand signage",
 
     imagePosition: "50% 54%",
+    mobileImagePosition: "62% 80%",
   },
 ];
 
@@ -162,7 +167,7 @@ const unipoleTypes: UnipoleType[] = [
 
 function UnipoleCard({ item }: { item: UnipoleType }) {
   return (
-    <div className="relative grid h-full min-h-[420px] grid-cols-1 grid-rows-[34%_1fr] overflow-hidden lg:grid-cols-[46%_54%] lg:grid-rows-none">
+    <div className="relative grid h-full min-h-[420px] grid-cols-1 grid-rows-[34%_1fr] overflow-hidden max-[481px]:min-h-0 max-[481px]:grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[46%_54%] lg:grid-rows-none">
       {/* =====================================================
           LEFT SIDE BACKGROUND EFFECTS
          ===================================================== */}
@@ -180,6 +185,9 @@ function UnipoleCard({ item }: { item: UnipoleType }) {
           relative z-10
           flex h-full flex-col justify-center
           px-6 py-4
+          max-[481px]:px-5 max-[481px]:pb-5 max-[481px]:pt-4
+          max-[481px]:[@media(max-height:640px)]:pb-4
+          max-[481px]:[@media(max-height:640px)]:pt-3
           sm:px-9 sm:py-9
           lg:px-[clamp(2.75rem,4.8vw,5.25rem)]
           lg:py-[clamp(2.25rem,4.7vh,4.25rem)]
@@ -221,6 +229,11 @@ function UnipoleCard({ item }: { item: UnipoleType }) {
               uppercase
               tracking-[0.16em]
               text-black
+              max-[481px]:mt-2.5
+              max-[481px]:min-h-8
+              max-[481px]:px-3
+              max-[481px]:py-1.5
+              max-[481px]:text-[10px]
               sm:mt-12
               sm:px-5
               sm:text-xs
@@ -240,6 +253,10 @@ function UnipoleCard({ item }: { item: UnipoleType }) {
     font-normal
     leading-[1.20]
     tracking-[-0.065em]
+    max-[481px]:mt-2
+    max-[481px]:text-[clamp(1.75rem,8.4vw,2.15rem)]
+    max-[481px]:[@media(max-height:640px)]:text-[1.6rem]
+    max-[481px]:leading-[1.08]
     sm:mt-7
   "
   style={{
@@ -262,6 +279,9 @@ function UnipoleCard({ item }: { item: UnipoleType }) {
     text-[13px]
     font-regular
     leading-5
+    max-[481px]:mt-2
+    max-[481px]:min-h-[3lh]
+    max-[359px]:min-h-[4lh]
     sm:mt-6
     sm:text-base
     sm:leading-7
@@ -291,10 +311,16 @@ function UnipoleCard({ item }: { item: UnipoleType }) {
             h-full
             w-full
             object-cover
+            [object-position:var(--image-position)]
+            max-[481px]:[object-position:var(--image-position-mobile)]
           "
-          style={{
-            objectPosition: item.imagePosition,
-          }}
+          style={
+            {
+              "--image-position": item.imagePosition,
+              "--image-position-mobile":
+                item.mobileImagePosition ?? item.imagePosition,
+            } as CSSProperties
+          }
           loading={item.number === "01" ? "eager" : "lazy"}
           decoding="async"
         />
@@ -335,16 +361,6 @@ export default function UnipoleTypesStack() {
 
   const cardsRef = useRef<Array<HTMLElement | null>>([]);
 
-  /* Maps the inner-scroll step value (0 = first card … n - 1 = last card) onto
-     the paused card timeline. The page itself never scrolls for these steps. */
-  const applyRef = useRef<((value: number) => void) | null>(null);
-
-  useStepScroller(sectionRef, {
-    count: unipoleTypes.length,
-    onValue: (value) => applyRef.current?.(value),
-    stepDuration: 1.1,
-  });
-
   useLayoutEffect(() => {
     const section = sectionRef.current;
     const deck = deckRef.current;
@@ -368,6 +384,8 @@ export default function UnipoleTypesStack() {
     if (prefersReducedMotion) {
       return;
     }
+
+    gsap.registerPlugin(ScrollTrigger);
 
     const context = gsap.context(() => {
       /* =====================================================
@@ -399,6 +417,19 @@ export default function UnipoleTypesStack() {
        */
 
       const CARD_HOLD = 0.22;
+
+      /*
+       * Extra hold on the final card before the section releases.
+       */
+
+      const FINAL_HOLD = 0.4;
+
+      /*
+       * Page scroll (in viewport heights) per timeline second. One card
+       * change is 1s transition + CARD_HOLD, i.e. ~0.8 of a screen.
+       */
+
+      const SCROLL_PER_SECOND = 0.65;
 
       /* =====================================================
          INITIAL DECK
@@ -437,8 +468,6 @@ export default function UnipoleTypesStack() {
          ===================================================== */
 
       const timeline = gsap.timeline({
-        paused: true,
-
         defaults: {
           ease: "none",
         },
@@ -540,29 +569,106 @@ export default function UnipoleTypesStack() {
         );
       }
 
+      /* Final card stays readable before the section releases. */
+
+      timeline.to({}, { duration: FINAL_HOLD });
+
       /* =====================================================
-         STEP VALUE -> TIMELINE TIME
+         PIN + SCRUB
+         The section pins at "top top" (the hero's skip glide lands on
+         this trigger's start) and native page scroll scrubs the card
+         timeline, so wheel, touchpad, touch, keys and scrollbar
+         dragging all drive the same progress. Pin length comes from the
+         timeline, i.e. from the actual card count.
          ===================================================== */
 
-      const stops = [0.18];
+      const transitionMidpoints = cards
+        .slice(0, -1)
+        .map((_, k) => timeline.labels[`transition-${k}`] + 0.5);
 
-      for (let k = 0; k < cards.length - 1; k += 1) {
-        stops.push(timeline.labels[`transition-${k}`] + 1);
-      }
+      /* Rest ranges (timeline seconds) where a card is fully settled:
+         the intro hold, each post-transition hold and the final hold. */
 
-      applyRef.current = (value: number) => {
-        const lower = Math.max(0, Math.min(stops.length - 1, Math.floor(value)));
-        const upper = Math.min(stops.length - 1, lower + 1);
-        const fraction = Math.max(0, Math.min(1, value - lower));
+      const restRanges: Array<[number, number]> = [[0, 0.18]];
 
-        timeline.time(stops[lower] + (stops[upper] - stops[lower]) * fraction);
+      cards.slice(0, -1).forEach((_, k) => {
+        const settled = timeline.labels[`transition-${k}`] + 1;
+        const isLast = k === cards.length - 2;
+
+        restRanges.push([
+          settled,
+          isLast ? timeline.duration() : settled + CARD_HOLD,
+        ]);
+      });
+
+      /* Gentle settle: only when scrolling stops mid-transition, ease to
+         the nearest rest range edge. Inside a rest range nothing moves,
+         and the start/end of the pin are rest ranges, so it never pulls
+         the page into or back into the section. */
+
+      const settleTo = (progress: number) => {
+        const duration = timeline.duration();
+        const time = progress * duration;
+
+        if (restRanges.some(([from, to]) => time >= from && time <= to)) {
+          return progress;
+        }
+
+        let best = time;
+        let bestDistance = Infinity;
+
+        restRanges.forEach(([from, to]) => {
+          [from, to].forEach((edge) => {
+            const distance = Math.abs(edge - time);
+            if (distance < bestDistance) {
+              bestDistance = distance;
+              best = edge;
+            }
+          });
+        });
+
+        return best / duration;
       };
 
-      timeline.time(stops[0]);
+      let stepIndex = 0;
+      section.dataset.stepIndex = "0";
+
+      ScrollTrigger.create({
+        trigger: section,
+        start: "top top",
+        end: () =>
+          `+=${Math.round(
+            timeline.duration() * window.innerHeight * SCROLL_PER_SECOND,
+          )}`,
+        pin: true,
+        anticipatePin: 1,
+        scrub: 0.2,
+        animation: timeline,
+        snap: {
+          snapTo: settleTo,
+          delay: 0.12,
+          duration: { min: 0.15, max: 0.4 },
+          ease: "power1.inOut",
+          inertia: false,
+        },
+        invalidateOnRefresh: true,
+        onUpdate: (self) => {
+          /* Front card index, read by the hero's "back to hero" edge check.
+             Taken from scroll progress (not the scrubbed timeline time,
+             which trails behind) so it always matches the scroll position. */
+          const time = self.progress * timeline.duration();
+          const next = transitionMidpoints.filter((mid) => time >= mid).length;
+
+          if (next !== stepIndex) {
+            stepIndex = next;
+            section.dataset.stepIndex = String(next);
+          }
+        },
+      });
     }, section);
 
     return () => {
-      applyRef.current = null;
+      delete section.dataset.stepIndex;
       context.revert();
     };
   }, []);

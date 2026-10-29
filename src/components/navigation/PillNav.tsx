@@ -18,6 +18,7 @@ import React, { useEffect, useRef, useState, type CSSProperties, type MouseEvent
 import { gsap } from "gsap";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { PillSplash } from "@/components/layout/PillSplash";
+import { canHover } from "@/lib/canHover";
 
 export type PillNavItem = {
   label: string;
@@ -452,7 +453,9 @@ const PillNav: React.FC<PillNavProps> = ({
             ref={logoRef}
             href={items[0]?.href || "#"}
             aria-label="Home"
-            onMouseEnter={handleLogoEnter}
+            onMouseEnter={() => {
+              if (canHover()) handleLogoEnter();
+            }}
             onClick={(event) => handleNavigation(event, items[0]?.href || "#")}
             className={[
               "inline-flex items-center justify-center",
@@ -538,8 +541,12 @@ const PillNav: React.FC<PillNavProps> = ({
                     style={pillStyle}
                     aria-label={item.ariaLabel || item.label}
                     aria-current={isCurrent ? "page" : undefined}
-                    onMouseEnter={splash ? undefined : () => handleEnter(index)}
-                    onMouseLeave={splash ? undefined : () => handleLeave(index)}
+                    onMouseEnter={splash ? undefined : () => {
+                      if (canHover()) handleEnter(index);
+                    }}
+                    onMouseLeave={splash ? undefined : () => {
+                      if (canHover()) handleLeave(index);
+                    }}
                     onFocus={splash ? undefined : () => handleEnter(index)}
                     onBlur={splash ? undefined : () => handleLeave(index)}
                     onClick={(event) => handleNavigation(event, item.href)}
@@ -669,11 +676,13 @@ const PillNav: React.FC<PillNavProps> = ({
                   color: "var(--pill-text, #111111)",
                 }}
                 onMouseEnter={(event) => {
+                  if (!canHover()) return;
                   event.currentTarget.style.background = "var(--base, #111111)";
 
                   event.currentTarget.style.color = "var(--hover-text, #ffffff)";
                 }}
                 onMouseLeave={(event) => {
+                  if (!canHover()) return;
                   event.currentTarget.style.background = "var(--pill-bg, #ffffff)";
 
                   event.currentTarget.style.color = "var(--pill-text, #111111)";

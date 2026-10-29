@@ -44,6 +44,7 @@ import {
 } from "./hero/geo";
 import { Atmosphere, EarthSurface, StarField, Sun, preloadEarthTextures } from "./hero/EarthGlobe";
 import { CitySite } from "./hero/CitySite";
+import { canHover } from "@/lib/canHover";
 
 const BACKGROUND = "#02060f";
 /**
@@ -625,17 +626,12 @@ export function HeroScene() {
     let touchCapture = false;
     let touchFired = false;
     let touchEdge: (() => void) | null = null;
-    let settleTimer = 0;
     let navTimer = 0;
     /** City the camera is on (0 = overview). */
     let stage = Math.round(valueRef.current * LAST_STAGE);
     let lastInputAt = 0;
     /** Ignore the scroll events produced by our own navigation. */
     let quietUntil = 0;
-    /** Scrollbar drag in progress, where it started, and whether the thumb is held. */
-    let dragging = false;
-    let dragStartY = 0;
-    let thumbHeld = false;
     let lastScrollY = window.scrollY;
     let heroVisible = true;
 
@@ -721,12 +717,10 @@ export function HeroScene() {
       if (window.scrollY >= bottom - 1 && destination >= bottom - 1) return false;
 
       skippingRef.current = true;
-      dragging = false;
       tween?.kill();
       tween = null;
       steppingRef.current = false;
       directRef.current = false;
-      window.clearTimeout(settleTimer);
 
       const entering = destination < bottom - 1;
       // Leaving keeps the stage, so coming back with the wheel resumes there.
@@ -910,19 +904,10 @@ export function HeroScene() {
       if (!event.repeat) step(direction);
     };
 
-    // Scrollbar released with the hero partly on screen: finish at a section
-    // boundary in the drag direction (types section or hero overview).
-    const settle = (dragged: boolean) => {
-      if (!dragged || !readyRef.current || steppingRef.current || skippingRef.current || locked()) return;
-      dragging = false;
-      const top = heroTop();
-      const y = window.scrollY;
-      const types = typesPosition() ?? heroBottom();
-      if (y > top + 1 && y < types - 1) navigate(y > dragStartY ? types : top);
-    };
-
-    // Page scrolling never animates the camera; it only decides which view
-    // is shown when the hero comes (back) into view:
+    // Page scrolling never animates the camera and never moves the page: the
+    // scrollbar is plain native scrolling and the page stays exactly where it
+    // is released. Scrolling only decides which view is shown when the hero
+    // comes (back) into view:
     //  - dragged back with the scrollbar → overview;
     //  - wheel/keys from below → the stage the hero was left at.
     // While the hero is off screen the overview stays rendered, and a wheel
@@ -938,35 +923,10 @@ export function HeroScene() {
       if (!heroVisible) stage = 0;
       if (steppingRef.current || skippingRef.current || performance.now() < quietUntil) return;
       const dragged = performance.now() - lastInputAt > INPUT_WINDOW && getLenis()?.isScrolling !== "smooth";
-      if (dragged) {
-        if (!dragging) {
-          dragging = true;
-          dragStartY = previousY;
-        }
-        // Scrollbar navigation always comes back to the overview.
-        if (!heroVisible || !wasVisible) stage = 0;
-      }
+      // Scrollbar navigation always comes back to the overview.
+      if (dragged && (!heroVisible || !wasVisible)) stage = 0;
       if (!heroVisible) showCamera(!dragged && y < previousY ? stage : 0);
       else if (!wasVisible) showCamera(stage);
-      window.clearTimeout(settleTimer);
-      // Never redirect while the scrollbar thumb is still held.
-      if (!thumbHeld) settleTimer = window.setTimeout(() => settle(dragged), dragged ? 350 : 200);
-    };
-
-    // A press on the page scrollbar (outside the content box) marks the thumb
-    // as held; any sign of release lets a pending drag settle.
-    const onPointerDown = (event: MouseEvent) => {
-      if (event.clientX >= document.documentElement.clientWidth) thumbHeld = true;
-    };
-    const releaseThumb = () => {
-      if (!thumbHeld) return;
-      thumbHeld = false;
-      if (!dragging) return;
-      window.clearTimeout(settleTimer);
-      settleTimer = window.setTimeout(() => settle(true), 120);
-    };
-    const onMouseMove = (event: MouseEvent) => {
-      if (thumbHeld && event.buttons === 0) releaseThumb();
     };
 
     window.addEventListener("wheel", onWheel, { passive: false, capture: true });
@@ -974,12 +934,6 @@ export function HeroScene() {
     window.addEventListener("touchmove", onTouchMove, { passive: false });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("mousedown", onPointerDown, true);
-    window.addEventListener("pointerup", releaseThumb, true);
-    window.addEventListener("mouseup", releaseThumb, true);
-    window.addEventListener("mousemove", onMouseMove, { passive: true });
-    window.addEventListener("blur", releaseThumb);
 
     return () => {
       window.removeEventListener("wheel", onWheel, { capture: true });
@@ -987,13 +941,6 @@ export function HeroScene() {
       window.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("mousedown", onPointerDown, true);
-      window.removeEventListener("pointerup", releaseThumb, true);
-      window.removeEventListener("mouseup", releaseThumb, true);
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("blur", releaseThumb);
-      window.clearTimeout(settleTimer);
       window.clearTimeout(navTimer);
       dimTween?.kill();
       if (heroInner) gsap.set(heroInner, { clearProps: "opacity,transform" });
@@ -1436,8 +1383,12 @@ export function HeroScene() {
           aria-label="Skip 3D experience"
           title="Skip 3D experience"
           onClick={() => skipRef.current?.()}
-          onMouseEnter={() => setSkipHover(true)}
-          onMouseLeave={() => setSkipHover(false)}
+          onMouseEnter={() => {
+            if (canHover()) setSkipHover(true);
+          }}
+          onMouseLeave={() => {
+            if (canHover()) setSkipHover(false);
+          }}
           onFocus={() => setSkipHover(true)}
           onBlur={() => setSkipHover(false)}
           style={{

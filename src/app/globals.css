@@ -3,6 +3,21 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* Hover styles only for a real hover pointer (mouse/trackpad), so taps on
+   touch screens never leave sticky hover states. The footer keeps Tailwind's
+   default `(hover: hover)` behaviour. */
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+  @media (hover: hover) and (not (pointer: fine)) {
+    :where(footer) &:hover {
+      @slot;
+    }
+  }
+}
 @source "../**/*.{ts,tsx}";
 
 @theme {

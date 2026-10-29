@@ -3,8 +3,10 @@
 import Image from "next/image";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { ArrowUpRight, Menu, X } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
 import { gsap } from "gsap";
-import { scrollToHash } from "@/hooks/useLenis";
+import { lockScroll, scrollToHash, unlockScroll } from "@/hooks/useLenis";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { BrandButton } from "@/components/ui/BrandButton";
 //demo commit
@@ -14,6 +16,8 @@ const headerNav = [
   { label: "Inventory", href: "#inventory" },
 ];
 const sectionIds = ["top", "about", "inventory"];
+/* Phones (<=480px) open the hamburger as a right-side drawer; tablets keep the dropdown. */
+const DRAWER_QUERY = "(max-width: 480.98px)";
 type HeaderTheme = "dark" | "light";
 const themeVars: Record<HeaderTheme, Record<string, string | number>> = {
   dark: {
@@ -294,6 +298,10 @@ function IslandNavigation({
 export function Header() {
   const reduced = useReducedMotion();
   const [open, setOpen] = useState(false);
+  /* Which hamburger presentation the current open uses (fixed at open time). */
+  const [drawer, setDrawer] = useState(false);
+  const drawerOpen = open && drawer;
+  const dropdownOpen = open && !drawer;
   const [scrolled, setScrolled] = useState(false);
   const [activeHref, setActiveHref] = useState("#top");
   const header = useRef<HTMLElement>(null);
@@ -304,6 +312,16 @@ export function Header() {
   const keyboardOpen = useRef(false);
   const introShown = useRef(false);
   const openRef = useRef(open);
+  const drawerRef = useRef<HTMLElement>(null);
+
+  useFocusTrap(drawerOpen, drawerRef);
+
+  /* Drawer: the page behind is frozen (Lenis stopped + body overflow hidden). */
+  useEffect(() => {
+    if (!drawerOpen) return;
+    lockScroll();
+    return () => unlockScroll();
+  }, [drawerOpen]);
 
   useEffect(() => {
     const context = gsap.context(() => {
@@ -376,12 +394,12 @@ export function Header() {
   }, []);
 
   useEffect(() => {
-    openRef.current = open;
+    openRef.current = dropdownOpen;
     const target = panel.current,
       inner = content.current;
     if (!target || !inner) return;
     const timeline = gsap.timeline();
-    if (open) {
+    if (dropdownOpen) {
       timeline
         .set(target, { visibility: "visible" })
         .to(target, {
@@ -409,7 +427,7 @@ export function Header() {
     return () => {
       timeline.kill();
     };
-  }, [open, reduced]);
+  }, [dropdownOpen, reduced]);
 
   useEffect(() => {
     if (!open) return;
@@ -420,10 +438,12 @@ export function Header() {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") close();
     };
+    // Dropdown only: the drawer closes from its own overlay.
     const outside = (event: PointerEvent) => {
-      if (!mobile.current?.contains(event.target as Node)) setOpen(false);
+      if (!drawer && !mobile.current?.contains(event.target as Node)) setOpen(false);
     };
-    const query = window.matchMedia("(min-width: 1024px)");
+    // Leaving the layout the menu was opened for closes it.
+    const query = window.matchMedia(drawer ? "(min-width: 481px)" : "(min-width: 1024px)");
     const breakpoint = () => {
       if (query.matches) setOpen(false);
     };
@@ -435,7 +455,7 @@ export function Header() {
       document.removeEventListener("pointerdown", outside);
       query.removeEventListener("change", breakpoint);
     };
-  }, [open]);
+  }, [open, drawer]);
 
   useEffect(() => {
     // Position-based: the last section whose top has passed the probe line stays
@@ -470,18 +490,23 @@ export function Header() {
       return;
     event.preventDefault();
     setActiveHref(href);
-    if (open) {
-      setOpen(false);
-      toggle.current?.focus();
-    }
-    scrollToHash(href);
+    closeMenuThen(() => scrollToHash(href));
   };
   const enquire = () => {
-    if (open) {
-      setOpen(false);
-      toggle.current?.focus();
-    }
-    scrollToHash("#contact");
+    closeMenuThen(() => scrollToHash("#contact"));
+  };
+  /* Close the menu first; for the drawer, navigate only after its scroll
+     lock has been released (two frames later). */
+  function closeMenuThen(action: () => void) {
+    if (!open) return action();
+    const wasDrawer = drawer;
+    setOpen(false);
+    toggle.current?.focus();
+    if (!wasDrawer) return action();
+    requestAnimationFrame(() => requestAnimationFrame(action));
+  }
+  const closeDrawer = () => {
+    setOpen(false);
   };
   const logo = (
     <span className="relative block">
@@ -547,7 +572,7 @@ export function Header() {
           data-mobile-island
           className="pointer-events-auto relative isolate w-full max-w-[440px] lg:hidden"
         >
-          <IslandFrame compact={scrolled && !open} />
+          <IslandFrame compact={scrolled && !dropdownOpen} />
           <div className="relative flex h-[60px] items-center justify-between px-5">
             <a
               href="#top"
@@ -562,9 +587,10 @@ export function Header() {
               type="button"
               aria-label={open ? "Close menu" : "Open menu"}
               aria-expanded={open}
-              aria-controls="adinn-mobile-menu"
+              aria-controls={drawer ? "adinn-mobile-drawer" : "adinn-mobile-menu"}
               onClick={(event) => {
                 keyboardOpen.current = event.detail === 0;
+                if (!open) setDrawer(window.matchMedia(DRAWER_QUERY).matches);
                 setOpen((value) => !value);
               }}
               className={`inline-flex h-10 w-10 items-center justify-center rounded-full bg-[color:var(--hdr-chip-bg)] text-[color:var(--hdr-chip-fg)] ${focusStyle}`}
@@ -575,8 +601,8 @@ export function Header() {
           <div
             ref={panel}
             id="adinn-mobile-menu"
-            inert={!open}
-            aria-hidden={!open}
+            inert={!dropdownOpen}
+            aria-hidden={!dropdownOpen}
             className="relative overflow-hidden"
             style={{ height: 0, opacity: 0, visibility: "hidden" }}
           >
@@ -601,6 +627,91 @@ export function Header() {
           </div>
         </div>
       </div>
+      {/* PHONE DRAWER (<=480px): fixed to the viewport (the header has no
+          transform/filter), above all page content inside the header's
+          z-[100] layer. The overlay blurs and dims the page; tapping it,
+          the X, Escape or any link closes the drawer. */}
+      <AnimatePresence>
+        {drawerOpen && (
+          <>
+            <motion.div
+              key="drawer-overlay"
+              aria-hidden="true"
+              onClick={closeDrawer}
+              className="pointer-events-auto fixed inset-0 bg-black/30 backdrop-blur-[6px]"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: reduced ? 0 : 0.3, ease: "easeOut" }}
+            />
+            <motion.aside
+              key="drawer-panel"
+              ref={drawerRef}
+              id="adinn-mobile-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Site menu"
+              className="pointer-events-auto fixed inset-y-0 right-0 flex h-[100dvh] w-[min(80vw,360px)] flex-col bg-white shadow-[-16px_0_40px_rgba(0,0,0,0.12)]"
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ duration: reduced ? 0 : 0.38, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <div className="flex h-[72px] shrink-0 items-center justify-between border-b border-neutral-200 pl-5 pr-4">
+                <a
+                  href="#top"
+                  onClick={(event) => navigate(event, "#top")}
+                  aria-label="ADINN Home"
+                  className={`rounded-sm ${focusStyle}`}
+                >
+                  <Image src="/AdinnLogo.svg" alt="ADINN" width={130} height={42} className="h-9 w-auto object-contain" />
+                </a>
+                <button
+                  type="button"
+                  onClick={closeDrawer}
+                  aria-label="Close menu"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#EEEDF0] text-neutral-900 ${focusStyle}`}
+                >
+                  <X size={18} strokeWidth={1.75} />
+                </button>
+              </div>
+
+              <nav aria-label="Mobile navigation" className="flex flex-col px-5 pt-2">
+                {headerNav.map((item) => {
+                  const current = activeHref === item.href;
+                  return (
+                    <a
+                      key={item.href}
+                      href={item.href}
+                      onClick={(event) => navigate(event, item.href)}
+                      aria-current={current ? "page" : undefined}
+                      className={`flex h-14 items-center justify-between border-b border-neutral-100 text-[17px] font-medium tracking-[-0.01em] ${
+                        current ? "text-neutral-950" : "text-neutral-600"
+                      } ${focusStyle}`}
+                    >
+                      {item.label}
+                      {current && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-adinn-red" />}
+                    </a>
+                  );
+                })}
+              </nav>
+
+              <div className="mt-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-5">
+                <BrandButton
+                  size="md"
+                  onClick={enquire}
+                  className="h-12 w-full justify-between gap-3 !rounded-[14px] pl-5 pr-1.5 text-[15px] font-semibold"
+                >
+                  Enquire Now
+                  <span className="flex h-9 w-9 items-center justify-center rounded-[11px] border border-white/15 bg-white/10">
+                    <ArrowUpRight size={16} strokeWidth={1.7} aria-hidden="true" />
+                  </span>
+                </BrandButton>
+              </div>
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
     </header>
   );
 }

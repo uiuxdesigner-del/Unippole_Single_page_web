@@ -86,6 +86,15 @@ export function glideEasing(start: number, target: number, ease: (t: number) => 
   };
 }
 
+/** Bumped whenever the user takes over scrolling mid-glide (see `yieldToNativeScroll`). */
+let glideEpoch = 0;
+let releaseActiveFreeze: (() => void) | null = null;
+/** The user took over: thaw the page and cancel any pending arrival correction. */
+function interruptGlide() {
+  glideEpoch++;
+  releaseActiveFreeze?.();
+}
+
 let heroNavigator: HeroNavigator | null = null;
 export function setHeroNavigator(navigator: HeroNavigator | null) { heroNavigator = navigator; }
 /**
@@ -103,12 +112,15 @@ function freezePage() {
   const release = () => {
     if (released) return;
     released = true;
+    if (releaseActiveFreeze === release) releaseActiveFreeze = null;
     window.clearTimeout(safety);
     root.classList.remove("is-navigating");
     paused.forEach((trigger) => trigger.enable(false, false));
     ScrollTrigger.update();
   };
   const safety = window.setTimeout(release, 6000);
+  releaseActiveFreeze?.();
+  releaseActiveFreeze = release;
   return release;
 }
 /** Sections that fill the screen with inner scroll land flush with the top; the rest clear the floating header. */
@@ -120,7 +132,10 @@ export function scrollToHash(hash: string, { instant = false }: { instant?: bool
   // Pinned sections finish laying out lazily; after arriving, re-measure and
   // correct if the page moved so the click always ends exactly on its section.
   const release = reducedMotion ? () => {} : freezePage();
+  const epoch = glideEpoch;
   const settle = () => {
+    // The user grabbed the scrollbar mid-glide: never pull the page back.
+    if (epoch !== glideEpoch) return release();
     const fresh = id === "top" ? 0 : (() => {
       const node = document.getElementById(id);
       return node ? window.scrollY + node.getBoundingClientRect().top - hashOffset(id) : null;
@@ -158,64 +173,40 @@ export function scrollToHash(hash: string, { instant = false }: { instant?: bool
   }
 }
 /**
- * Exact scroll ranges in which a section plays its own scroll animation: the
- * pinned card stack / About, and the sticky installation track.
+ * Native scrolling is the single source of truth. Lenis ignores native scroll
+ * events while its own animation runs (wheel smoothing, header glides, section
+ * glide-ins) and keeps writing its position, which fights a dragged scrollbar
+ * thumb. As soon as the user grabs the scrollbar, or the page moves somewhere
+ * Lenis did not put it, the running animation is dropped (without writing a
+ * position) and any pending post-glide correction is cancelled, so the page
+ * follows the thumb exactly. Nothing here ever scrolls the page.
  */
-function holdRanges(): Array<[number, number]> {
-  const ranges: Array<[number, number]> = [];
-  ScrollTrigger.getAll().forEach((trigger) => {
-    if (trigger.pin) ranges.push([trigger.start, trigger.end]);
-  });
-  const installation = document.getElementById("installation");
-  if (installation) {
-    const top = window.scrollY + installation.getBoundingClientRect().top;
-    ranges.push([top, top + installation.offsetHeight - window.innerHeight]);
-  }
-  return ranges.filter(([from, to]) => to - from > 4);
-}
-
-/**
- * Dragging the browser scrollbar never scrubs through a section's own scroll
- * animation (card flipping, the 3D build, About's feature changes): when the
- * thumb enters such a range the page hops once to its far edge in the drag
- * direction, then follows the thumb natively, so the scrollbar stays smooth.
- */
-function holdDuringScrollbarDrag(lenis: Lenis) {
-  let dragging = false;
-  let lastY = window.scrollY;
-  const down = (event: PointerEvent) => {
-    if (event.clientX >= document.documentElement.clientWidth) {
-      dragging = true;
-      lastY = window.scrollY;
+function yieldToNativeScroll(lenis: Lenis) {
+  const takeOver = () => {
+    if (lenis.isStopped) return;
+    // stop() + start() is Lenis's public reset: drops the animation and lock, writes no position.
+    if (lenis.isScrolling === "smooth" || lenis.isLocked) {
+      lenis.stop();
+      lenis.start();
     }
+    interruptGlide();
   };
-  const up = () => {
-    dragging = false;
+  // A press in the page scrollbar gutter (outside the content box).
+  const onPress = (event: MouseEvent) => {
+    const root = document.documentElement;
+    if (event.clientX >= root.clientWidth || event.clientY >= root.clientHeight) takeOver();
   };
+  // Fallback for browsers that send no press event for the scrollbar: the
+  // page is somewhere other than where the running animation placed it.
   const onScroll = () => {
-    const y = window.scrollY;
-    const previous = lastY;
-    lastY = y;
-    if (!dragging || y === previous) return;
-    const forward = y > previous;
-    for (const [from, to] of holdRanges()) {
-      if (y > from + 2 && y < to - 2) {
-        lenis.scrollTo(forward ? to + 1 : from - 1, { immediate: true, force: true });
-        lastY = window.scrollY;
-        return;
-      }
-    }
+    if (lenis.isScrolling === "smooth" && Math.abs(window.scrollY - lenis.animatedScroll) > 3) takeOver();
   };
-  window.addEventListener("pointerdown", down, true);
-  window.addEventListener("pointerup", up, true);
-  window.addEventListener("pointercancel", up, true);
-  window.addEventListener("blur", up);
+  window.addEventListener("pointerdown", onPress, true);
+  window.addEventListener("mousedown", onPress, true);
   window.addEventListener("scroll", onScroll, { passive: true });
   return () => {
-    window.removeEventListener("pointerdown", down, true);
-    window.removeEventListener("pointerup", up, true);
-    window.removeEventListener("pointercancel", up, true);
-    window.removeEventListener("blur", up);
+    window.removeEventListener("pointerdown", onPress, true);
+    window.removeEventListener("mousedown", onPress, true);
     window.removeEventListener("scroll", onScroll);
   };
 }
@@ -232,7 +223,7 @@ export function useLenisSetup() {
       if (motionQuery.matches) lenis.scrollTo(window.scrollY, { immediate: true });
     };
     motionQuery.addEventListener("change", updateMotion);
-    const stopHold = holdDuringScrollbarDrag(lenis);
+    const stopHold = yieldToNativeScroll(lenis);
     let raf = 0;
     const loop = (t: number) => { lenis.raf(t); raf = requestAnimationFrame(loop); };
     raf = requestAnimationFrame(loop);

@@ -24,10 +24,12 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import type { CSSProperties } from "react";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { SplitText } from "gsap/SplitText";
@@ -36,7 +38,6 @@ import ScrollFloat from "@/components/text/ScrollFloat";
 import { BrandButton } from "@/components/ui/BrandButton";
 import { useCampaignPlan } from "@/context/CampaignPlanContext";
 import { scrollToHash } from "@/hooks/useLenis";
-import { useStepScroller } from "@/hooks/useStepScroller";
 
 import styles from "./HeroSection.module.css";
 
@@ -239,6 +240,17 @@ export function HeroSection() {
    ABOUT UNIPOLE
 ========================================================= */
 
+/* ≤480px sticky card sequence. The card keeps a 4:5 shape but never
+   grows taller than the space below the navbar; it is centred in that
+   space while stuck. Each card owns ABOUT_MOBILE_STEP of scroll. */
+const ABOUT_MOBILE_STEP = "70svh";
+/* ≥1024px pinned sequence: viewport heights of scroll per feature. */
+const ABOUT_DESKTOP_SCROLL_PER_FEATURE = 0.8;
+const ABOUT_MOBILE_TRACK_STYLE = {
+  "--about-card-h":
+    "min(calc((100vw - 2.5rem) * 1.25), calc(100svh - 6.5rem))",
+} as CSSProperties;
+
 const aboutFeatures = [
   {
     id: "structure",
@@ -293,6 +305,12 @@ export function WhatIsUnipoleSection() {
       null,
     );
 
+  /* ≤480px: tall track whose sticky child holds the active card. */
+  const mobileTrackRef =
+    useRef<HTMLDivElement | null>(null);
+  const mobileStickyRef =
+    useRef<HTMLDivElement | null>(null);
+
   const [
     activeFeatureId,
     setActiveFeatureId,
@@ -306,17 +324,81 @@ export function WhatIsUnipoleSection() {
         feature.id === activeFeatureId,
     ) ?? aboutFeatures[0];
 
-  /* Inner scroll (like the hero): on desktop the wheel / swipe / keys step the
-     active feature while the section fills the screen. The page scrollbar
-     never sees that length. */
-  useStepScroller(sectionRef, {
-    count: aboutFeatures.length,
-    minWidth: 1024,
-    instantWhenReduced: true,
-    stepDuration: 0.45,
-    onValue: () => {},
-    onIndex: (index) => setActiveFeatureId(aboutFeatures[index].id),
-  });
+  /* Scroll distance picks the active feature (1 → 2 → 3, then release);
+     the existing image transition and description update follow it.
+     ≤480px: the card sticks inside a tall track (no pin).
+     ≥1024px: the full-screen section pins at "top top" (same pattern as
+     Types of Unipoles), replacing the old wheel/touch/key step capture
+     that glide-locked the page on entry and fought the Types release.
+     481–1023px: static list + image, no sequence.
+     Layout effect on purpose: ScrollTriggers refresh in creation order,
+     so this pin must exist before later sections (Ground-to-Sky) create
+     theirs, or their start/end ignore this pin's spacer. */
+  useLayoutEffect(() => {
+    const track = mobileTrackRef.current;
+    const sticky = mobileStickyRef.current;
+    if (!track || !sticky) return;
+
+    gsap.registerPlugin(ScrollTrigger);
+    const media = gsap.matchMedia();
+
+    media.add("(max-width: 480.98px)", () => {
+      const stickyTop = () =>
+        Number.parseFloat(getComputedStyle(sticky).top) || 0;
+
+      ScrollTrigger.create({
+        trigger: track,
+        start: () => `top ${Math.round(stickyTop())}px`,
+        end: () => `+=${track.offsetHeight - sticky.offsetHeight}`,
+        invalidateOnRefresh: true,
+        onUpdate: (self) => {
+          const index = Math.min(
+            aboutFeatures.length - 1,
+            Math.floor(self.progress * aboutFeatures.length),
+          );
+
+          setActiveFeatureId((current) =>
+            current === aboutFeatures[index].id
+              ? current
+              : aboutFeatures[index].id,
+          );
+        },
+      });
+    });
+
+    media.add("(min-width: 1024px)", () => {
+      const section = sectionRef.current;
+      if (!section) return;
+
+      ScrollTrigger.create({
+        trigger: section,
+        start: "top top",
+        end: () =>
+          `+=${Math.round(
+            aboutFeatures.length *
+              ABOUT_DESKTOP_SCROLL_PER_FEATURE *
+              window.innerHeight,
+          )}`,
+        pin: true,
+        anticipatePin: 1,
+        invalidateOnRefresh: true,
+        onUpdate: (self) => {
+          const index = Math.min(
+            aboutFeatures.length - 1,
+            Math.floor(self.progress * aboutFeatures.length),
+          );
+
+          setActiveFeatureId((current) =>
+            current === aboutFeatures[index].id
+              ? current
+              : aboutFeatures[index].id,
+          );
+        },
+      });
+    });
+
+    return () => media.revert();
+  }, []);
 
   useEffect(() => {
     const description =
@@ -365,7 +447,7 @@ export function WhatIsUnipoleSection() {
     <section
       ref={sectionRef}
       id="about"
-      className="bg-white pb-20 pt-8 md:pb-24 md:pt-10 lg:flex lg:min-h-svh lg:items-center lg:pb-0 lg:pt-0"
+      className="bg-white pb-20 pt-8 max-[481px]:pb-10 md:pb-24 md:pt-10 lg:flex lg:min-h-svh lg:items-center lg:pb-0 lg:pt-0"
       aria-labelledby="about-unipole-title"
     >
       <div className="container-x lg:w-full">
@@ -381,7 +463,7 @@ export function WhatIsUnipoleSection() {
               About Unipole
             </h2>
 
-            <div className="mt-7 min-h-[145px] max-w-[550px] sm:min-h-[120px]">
+            <div className="mt-7 min-h-[145px] max-w-[550px] max-[481px]:mt-4 sm:min-h-[120px]">
               <p
                 key={activeFeature.id}
                 ref={descriptionRef}
@@ -393,7 +475,74 @@ export function WhatIsUnipoleSection() {
               </p>
             </div>
 
-            <div className="mt-5 space-y-3">
+            {/* MOBILE (≤480px) — sticky card sequence. The card sticks
+                centred below the navbar while the track scrolls; every
+                feature is shown in turn with the existing image transition,
+                info panel at the bottom. Tablet/desktop keep the list +
+                image below. */}
+
+            <div
+              ref={mobileTrackRef}
+              className="relative mt-3 hidden max-[481px]:block"
+              style={{
+                ...ABOUT_MOBILE_TRACK_STYLE,
+                height: `calc(var(--about-card-h) + ${aboutFeatures.length} * ${ABOUT_MOBILE_STEP})`,
+              }}
+            >
+              <div
+                ref={mobileStickyRef}
+                className="sticky h-[var(--about-card-h)] top-[calc(4.75rem+(100svh-4.75rem-var(--about-card-h))/2)]"
+              >
+                <div className="relative h-full w-full overflow-hidden rounded-[26px] bg-neutral-100">
+                  <AnimatePresence mode="sync" initial={false}>
+                    <motion.div
+                      key={activeFeature.id}
+                      initial={
+                        reducedMotion
+                          ? false
+                          : { opacity: 0, y: 18, scale: 1.025 }
+                      }
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={
+                        reducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, y: -14, scale: 0.99 }
+                      }
+                      transition={{
+                        duration: reducedMotion ? 0 : 0.55,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      className="absolute inset-0"
+                    >
+                      <Image
+                        src={activeFeature.image}
+                        alt={activeFeature.imageAlt}
+                        fill
+                        sizes="100vw"
+                        className="object-cover object-center"
+                      />
+
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/10 via-transparent to-transparent"
+                      />
+
+                      <div className="absolute inset-x-3.5 bottom-3.5 rounded-[12px] bg-[#EEEDF0] px-4 py-3">
+                        <span className="block text-[15px] font-semibold tracking-[-0.015em] text-neutral-950">
+                          {activeFeature.title}
+                        </span>
+
+                        <span className="mt-1 block text-[13px] leading-snug text-neutral-500">
+                          {activeFeature.summary}
+                        </span>
+                      </div>
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5 space-y-3 max-[481px]:hidden">
               {aboutFeatures.map(
                 (feature) => {
                   const isActive =
@@ -430,7 +579,7 @@ export function WhatIsUnipoleSection() {
             </div>
           </div>
 
-          <div className="flex min-h-[560px] items-center justify-center lg:min-h-[620px]">
+          <div className="flex min-h-[560px] items-center justify-center max-[481px]:hidden lg:min-h-[620px]">
             <motion.div
               initial={
                 reducedMotion
@@ -1423,7 +1572,9 @@ export function WhyChooseSection() {
         />
       </div>
 
-      <div className="mt-7 flex items-center justify-center gap-3 md:hidden">
+      {/* Mobile: dots centred across full width, arrows aligned right. md+: dots only (unchanged). */}
+      <div className="mt-8 grid grid-cols-[1fr_auto_1fr] items-center px-5 sm:px-8 md:mt-10 md:flex md:justify-center md:px-0">
+      <div className="col-start-3 row-start-1 flex items-center gap-2 justify-self-end md:hidden">
         <button
           type="button"
           onClick={
@@ -1434,7 +1585,7 @@ export function WhyChooseSection() {
             isDragging
           }
           aria-label="Show previous benefit"
-          className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#EEEDF0] text-neutral-900 transition-transform duration-200 active:scale-95 disabled:opacity-40"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#EEEDF0] text-neutral-900 transition-transform duration-200 active:scale-95 disabled:opacity-40"
         >
           <ChevronLeft
             size={24}
@@ -1450,7 +1601,7 @@ export function WhyChooseSection() {
             isDragging
           }
           aria-label="Show next benefit"
-          className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#EEEDF0] text-neutral-900 transition-transform duration-200 active:scale-95 disabled:opacity-40"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#EEEDF0] text-neutral-900 transition-transform duration-200 active:scale-95 disabled:opacity-40"
         >
           <ChevronRight
             size={24}
@@ -1460,7 +1611,7 @@ export function WhyChooseSection() {
       </div>
 
       <div
-        className="mt-8 flex items-center justify-center gap-3 md:mt-10"
+        className="col-start-2 row-start-1 flex items-center justify-center gap-2 md:gap-3"
         aria-label="Select carousel slide"
       >
         {cards.map(
@@ -1500,6 +1651,7 @@ export function WhyChooseSection() {
             );
           },
         )}
+      </div>
       </div>
 
       <p

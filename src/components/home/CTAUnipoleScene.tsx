@@ -10,12 +10,15 @@ import {
   useThree,
 } from "@react-three/fiber";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import * as THREE from "three";
 
+import { ShaderWarmup } from "@/components/three/ShaderWarmup";
 import {
   MainAutoRotatingUnipole,
   StaticBackgroundUnipole,
@@ -467,6 +470,10 @@ export default function CTAUnipoleScene({
   active = true,
   onReady,
 }: CTAUnipoleSceneProps) {
+  // No frame renders until every shader has compiled off the main thread.
+  const [compiled, setCompiled] = useState(false);
+  const handleCompiled = useCallback(() => setCompiled(true), []);
+
   return (
     <div
       className="absolute inset-0 overflow-hidden"
@@ -474,7 +481,7 @@ export default function CTAUnipoleScene({
     >
       <Canvas
         dpr={[1, 1.5]}
-        frameloop={active ? "always" : "never"}
+        frameloop={active && compiled ? "always" : "never"}
         camera={{
           position: [0, 2.6, 12.8],
           fov: 40,
@@ -504,6 +511,8 @@ export default function CTAUnipoleScene({
         <SceneContent />
 
         {onReady && <FirstFrameSignal onReady={onReady} />}
+
+        <ShaderWarmup onReady={handleCompiled} />
       </Canvas>
     </div>
   );
