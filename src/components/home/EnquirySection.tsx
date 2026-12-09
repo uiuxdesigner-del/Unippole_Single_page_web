@@ -26,7 +26,7 @@ const ADMIN_EMAIL =
 
 // Public CRM lead endpoint (no key required).
 const CRM_URL =
-  "https://crm-backend-xn9q.onrender.com/api/v1/forms/6b19451edb67670fe532a826/submissions";
+  "https://crm-backend-xn9q.onrender.com/api/v1/forms/6b194e2cdb67670fe532abc6/submissions";
 
 // Delays before each CRM retry (free hosting may need time to wake).
 const CRM_RETRY_DELAYS_MS = [3000, 8000, 20000];
