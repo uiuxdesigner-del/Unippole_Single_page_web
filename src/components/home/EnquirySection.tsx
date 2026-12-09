@@ -24,6 +24,89 @@ const API_URL =
 const ADMIN_EMAIL =
   "uiuxdesigner@adinn.co.in";
 
+// Public CRM lead endpoint (no key required).
+const CRM_URL =
+  "https://crm-backend-xn9q.onrender.com/api/v1/forms/6b19451edb67670fe532a826/submissions";
+
+// Delays before each CRM retry (free hosting may need time to wake).
+const CRM_RETRY_DELAYS_MS = [3000, 8000, 20000];
+
+class CrmClientError extends Error {}
+
+const wait = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+async function sendToCrm(
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const body = JSON.stringify(payload);
+
+  for (
+    let attempt = 0;
+    attempt <= CRM_RETRY_DELAYS_MS.length;
+    attempt += 1
+  ) {
+    try {
+      const response = await fetch(CRM_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body,
+        keepalive: true,
+      });
+
+      if (response.ok) {
+        return;
+      }
+
+      // 4xx: the request itself was rejected; retrying will not help.
+      if (response.status < 500) {
+        throw new CrmClientError(
+          `CRM rejected the enquiry (HTTP ${response.status}).`,
+        );
+      }
+
+      throw new Error(
+        `CRM server error (HTTP ${response.status}).`,
+      );
+    } catch (error) {
+      if (
+        error instanceof CrmClientError ||
+        attempt === CRM_RETRY_DELAYS_MS.length
+      ) {
+        throw error;
+      }
+
+      await wait(CRM_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+}
+
+// Resolves with the first fulfilled value; rejects with the first
+// promise's error only when every promise has failed.
+function firstSuccess<T>(
+  promises: Promise<T>[],
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const errors: unknown[] = [];
+    let failed = 0;
+
+    promises.forEach((promise, index) => {
+      promise.then(resolve, (error: unknown) => {
+        errors[index] = error;
+        failed += 1;
+
+        if (failed === promises.length) {
+          reject(errors[0]);
+        }
+      });
+    });
+  });
+}
+
 interface FormState {
   name: string;
   company: string;
@@ -424,9 +507,29 @@ export function EnquirySection() {
       adminEmail: ADMIN_EMAIL,
     };
 
-    try {
-      setIsSubmitting(true);
+    const crmPayload = {
+      name: payload.name,
+      phone: `+91${payload.phone.replace(/\D/g, "")}`,
+      email: payload.email,
+      businessName: payload.company,
+      message: [
+        `Project location: ${payload.location}`,
+        `Type of unipole: ${payload.unipoleType}`,
+        payload.message
+          ? `Site / project details: ${payload.message}`
+          : "",
+        `Consent to be contacted: ${payload.consent ? "Yes" : "No"}`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      pageUrl: window.location.href,
+      submittedAt: new Date().toISOString(),
+      _gotcha: "",
+    };
 
+    const sendEmail = async (): Promise<
+      string | undefined
+    > => {
       const response = await fetch(
         API_URL,
         {
@@ -479,10 +582,36 @@ export function EnquirySection() {
         );
       }
 
+      return result.message;
+    };
+
+    // The CRM call keeps retrying in the background; failures are
+    // only logged so the email path behaves exactly as before.
+    const crmRequest = sendToCrm(crmPayload).then(
+      () => undefined,
+      (error: unknown) => {
+        console.error(
+          "CRM enquiry submission failed:",
+          error,
+        );
+        throw error;
+      },
+    );
+
+    try {
+      setIsSubmitting(true);
+
+      // Success is shown as soon as either the email or the CRM
+      // request succeeds. If both fail, the email error is shown.
+      const successMessage = await firstSuccess([
+        sendEmail(),
+        crmRequest,
+      ]);
+
       setSubmitStatus({
         type: "success",
         message:
-          result.message ||
+          successMessage ||
           "Thank you! Your unipole enquiry has been submitted successfully.",
       });
 
